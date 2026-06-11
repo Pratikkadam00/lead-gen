@@ -66,6 +66,7 @@ def records_to_advanced_dataframe(records: Iterable[Dict], selected_run_id: int 
                 "public_email": lead.get("public_email"),
                 "public_phone": lead.get("public_phone"),
                 "best_offer": lead.get("best_offer_match"),
+                "why_good_lead": lead.get("why_good_lead"),
                 "strongest_trigger": lead.get("strongest_trigger"),
                 "do_not_contact_flags": ", ".join(str(flag) for flag in flags),
                 "company_linkedin": lead.get("company_linkedin_url"),

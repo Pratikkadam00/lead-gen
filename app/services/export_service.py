@@ -19,6 +19,7 @@ from app.services.lead_validation_service import (
     is_generic_company_name,
     normalize_whatsapp_url,
     normalized_company_name,
+    usable_audit_gap,
 )
 from app.services.email_verification_service import (
     BAD_EMAIL_STATUSES,
@@ -146,6 +147,7 @@ EXPORT_COLUMNS = [
     "Manual Review Reason",
     "Do Not Contact Flags",
     "Account Brief",
+    "Why Good Lead",
     "Strongest Trigger",
     "Best Offer Match",
     "Why This Offer",
@@ -275,6 +277,7 @@ USER_FACING_TEXT_FIELDS = {
     "Likely Objection",
     "Objection Response",
     "Account Brief",
+    "Why Good Lead",
     "Safe Outreach Summary",
     "Safe Summary",
     "Manual Review Reason",
@@ -501,7 +504,9 @@ def _personalize_first_message(name: str, message: str, entity_type: str) -> str
     if not clean_name:
         return message
     replacement = f"Hi {clean_name}, "
-    body = re.sub(r"^(?:hey|hi)\s+[^,]+,\s*", "", str(message or "").strip(), flags=re.I)
+    # The greeting may end with a comma ("Hi X team, ...") or a period
+    # ("Hi X team. ..."); strip only the greeting, never the first sentence.
+    body = re.sub(r"^(?:hey|hi)\s+[^,.]{1,60}[,.]\s*", "", str(message or "").strip(), flags=re.I)
     if not body:
         if entity_type in {"Real estate developer", "Project marketing company"}:
             body = (
@@ -1538,11 +1543,16 @@ def build_plain_sales_rows(records: Iterable[Dict], *, include_do_not_contact: b
             continue
         if block_reason:
             usefulness = "Review before contact" if reused_record_recheck_reason(record) else "Do not contact"
+        manually_approved = (
+            str(lead.get("status") or "").strip().lower() == "approved"
+            and str(lead.get("manual_review_status") or "").strip().lower() == "approved"
+        )
         if usefulness == "Do not contact" and not include_do_not_contact:
             continue
         if usefulness == "Save for later" and not include_do_not_contact:
             continue
-        if target_match == "Needs review" and not include_do_not_contact:
+        if target_match == "Needs review" and not include_do_not_contact and not manually_approved:
+            # A human approval IS the manual review this filter asks for.
             continue
         if lead.get("public_phone") and not _valid_phone(lead) and not include_do_not_contact:
             continue
@@ -1654,14 +1664,15 @@ def build_simple_sales_rows(records: Iterable[Dict]) -> List[Dict[str, str]]:
             or "Public business research record."
         )
         why_good = sanitize_user_facing_text(
-            lead.get("account_brief")
+            lead.get("why_good_lead")
+            or lead.get("account_brief")
             or lead.get("company_summary")
             or f"{company} matches the selected real estate target profile."
         )
         main_opportunity = sanitize_user_facing_text(
             lead.get("pitch_angle")
-            or lead.get("lead_capture_gap")
-            or audit.get("lead_capture_gap")
+            or usable_audit_gap(lead.get("lead_capture_gap"))
+            or usable_audit_gap(audit.get("lead_capture_gap"))
             or "Manual review required."
         )
         preferred_method, _preferred_value = _preferred_plain_contact(lead)
@@ -1829,6 +1840,7 @@ def build_export_rows(records: Iterable[Dict]) -> List[Dict[str, str]]:
                 "Manual Review Reason": str(lead.get("manual_review_reason") or ""),
                 "Do Not Contact Flags": json.dumps(lead.get("do_not_contact_flags") or [], ensure_ascii=False),
                 "Account Brief": str(lead.get("account_brief") or ""),
+                "Why Good Lead": str(lead.get("why_good_lead") or ""),
                 "Strongest Trigger": str(lead.get("strongest_trigger") or ""),
                 "Best Offer Match": str(lead.get("best_offer_match") or ""),
                 "Why This Offer": str(lead.get("why_this_offer") or ""),

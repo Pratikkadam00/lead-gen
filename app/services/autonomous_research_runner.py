@@ -44,6 +44,7 @@ from app.core.database import (
     should_skip_query,
     should_run_low_effort_freshness_check,
     update_lead_fields,
+    update_lead_status,
     update_research_run_progress,
     update_search_task,
 )
@@ -1209,6 +1210,45 @@ class AutonomousResearchRunner:
 
         depth = self._depth_after_verification(verification)
         if not depth.should_continue:
+            if verification.manual_review_recommended:
+                blocked_reason = verification.rejection_reason or "Website blocked automated access; manual review recommended."
+                review_validation = ValidationResult(
+                    validation_status="needs_review",
+                    validation_notes=blocked_reason,
+                )
+                review_quality = QualityDecision(passed=False, reasons=[blocked_reason])
+                lead_id, is_duplicate = self._save_lead(
+                    target, candidate, verification, ContactDiscoveryResult(), review_validation, review_quality
+                )
+                stats["lead_id"] = lead_id
+                assign_lead_to_run(self.guard.conn, lead_id, int(task["run_id"]))
+                update_lead_status(self.guard.conn, lead_id, LeadStatus.NEEDS_REVIEW.value, review_notes=blocked_reason)
+                update_lead_fields(
+                    self.guard.conn,
+                    lead_id,
+                    {
+                        "needs_manual_review": True,
+                        "manual_review_reason": blocked_reason,
+                        "manual_review_status": "needs_manual_review",
+                    },
+                )
+                mark_domain_visited(
+                    self.guard.conn,
+                    verification.official_website or candidate.normalized_url or candidate.url,
+                    run_id=int(task["run_id"]),
+                    lead_id=lead_id,
+                    last_status=LeadStatus.NEEDS_REVIEW.value,
+                    is_rejected_source=False,
+                    source_type=candidate.source_type,
+                )
+                if not is_duplicate:
+                    stats["leads_found"] += 1
+                    stats["new_records_created"] += 1
+                else:
+                    stats["duplicate_count"] += 1
+                stats["item_status"] = "saved_manual_review"
+                stats["user_summary"] = "Website blocked automated access; lead saved for manual review."
+                return stats
             mark_domain_visited(
                 self.guard.conn,
                 verification.official_website or candidate.normalized_url or candidate.url,

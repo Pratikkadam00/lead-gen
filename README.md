@@ -18,6 +18,24 @@ The system helps you import potential high-ticket real estate prospects, audit t
 - Exports approved leads to CSV, JSON, Markdown, and DOCX.
 - Logs source decisions, blocks, audits, scores, reviews, and exports in SQLite and `logs/sales_agent.log`.
 
+## Lead Quality Rules (Evidence-Gated Tiers)
+
+Every tier label must be backed by real evidence:
+
+- **Tier 1: Contact immediately** requires a completed website audit (not blocked/errored), a verified contact path (email must be SMTP-verified `deliverable`; phone/WhatsApp/form must come from the official site), ICP fit >= 85, and a clear trigger.
+- Blocked or missing audits cap the ICP score at 75 and can never produce Tier 1. Placeholder audit text ("unable to evaluate without bypassing access controls") is never treated as evidence.
+- Websites that block the bot (HTTP 401/403/429, captcha) go to **manual review** instead of being rejected — established companies often block bots.
+- Email verification runs automatically for every new lead with a public email.
+- Every lead gets a plain-English `why_good_lead` line (who they are, why now, best contact with verification status, the observed opportunity, and any caution).
+
+To re-grade all existing leads after rule changes:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\recalculate_lead_quality.py
+```
+
+Use `--dry-run` to preview and `--skip-email-verification` to skip the email backfill. A DB backup is recommended first (`data/backups/`).
+
 ## What It Does Not Do
 
 - It does not send emails, DMs, WhatsApp messages, forms, or outreach automatically.

@@ -630,9 +630,14 @@ class ExportAgent:
         )
         if target_match == "Not a fit":
             return False, "Lead target match is not a fit."
-        if target_match == "Needs review":
+        manually_approved = (
+            str(lead.get("status") or "").lower() == "approved"
+            and str(lead.get("manual_review_status") or "").lower() == "approved"
+        )
+        if target_match == "Needs review" and not manually_approved:
+            # A human approval IS the manual review this gate asks for.
             return False, "Lead target match needs review before sales export."
-        if STRICT_TARGET_MATCH and target_match != "Exact fit":
+        if STRICT_TARGET_MATCH and target_match != "Exact fit" and not manually_approved:
             return False, "Strict target match allows only Exact fit leads."
         if run_context:
             ok_market, market_reason = self._passes_selected_market_guard(lead, run_context)

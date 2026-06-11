@@ -395,6 +395,23 @@ class GlobalLeadHunterAgent:
                         quality.reasons.append(f"Account intelligence tier: {tier}.")
                 if is_duplicate and quality.passed and existing_after_merge.get("merge_notes"):
                     quality.reasons = [existing_after_merge["merge_notes"]]
+            if (
+                final_status == LeadStatus.REJECTED.value
+                and verification.manual_review_recommended
+                and not _lead_is_blocked_by_user(existing_after_merge)
+            ):
+                final_status = LeadStatus.NEEDS_REVIEW.value
+                blocked_reason = verification.rejection_reason or "Website blocked automated access; manual review recommended."
+                quality.reasons = [blocked_reason]
+                update_lead_fields(
+                    self.guard.conn,
+                    lead_id,
+                    {
+                        "needs_manual_review": True,
+                        "manual_review_reason": blocked_reason,
+                        "manual_review_status": "needs_manual_review",
+                    },
+                )
             quality.reasons = _sanitize_decision_reasons(final_status, quality.reasons, existing_after_merge)
             update_lead_status(
                 self.guard.conn,

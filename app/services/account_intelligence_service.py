@@ -13,7 +13,11 @@ from app.models.account_intelligence import (
     SalesStrategyResult,
     TriggerRecord,
 )
-from app.services.lead_validation_service import has_valid_contact_path, is_valid_company_for_export
+from app.services.lead_validation_service import (
+    has_valid_contact_path,
+    is_valid_company_for_export,
+    usable_audit_gap,
+)
 
 
 COMPANY_TYPE_TERMS = {
@@ -99,7 +103,8 @@ class AccountIntelligenceService:
         strategy = self.generate_sales_strategy(lead, audit, pitch, triggers, offer, brief, observed_tooling, objection_context)
         data_confidence, contact_confidence, opportunity_confidence = self.confidence_scores(lead, evidence, triggers)
         flags = self.do_not_contact_flags(lead, icp, triggers, data_confidence, contact_confidence)
-        tier = self.tier_lead(lead, icp, triggers, flags)
+        tier = self.tier_lead(lead, icp, triggers, flags, audit=audit)
+        brief.why_good_lead = self.build_why_good_lead(lead, audit, triggers, icp, tier)
         return AccountIntelligenceResult(
             evidence=evidence,
             triggers=triggers,
@@ -185,24 +190,43 @@ class AccountIntelligenceService:
             add("visible_campaign_tracking", "Website has advertising/tracking signals and weak capture indicators.", "pixel", 70)
         if any(term in text for term in ["career", "careers", "sales executive", "sales manager", "marketing manager"]):
             add("hiring_sales_marketing", "Public website text suggests sales or marketing hiring activity.", "sales manager", 55)
-        gap = normalize_text(lead.get("lead_capture_gap") or audit.get("lead_capture_gap") or "")
-        if gap or audit.get("forms_too_basic") or audit.get("has_contact_form") and not audit.get("has_booking"):
-            add("weak_lead_capture_journey", "Lead capture appears manual or under-automated.", "contact", 85 if gap else 65)
-        if not audit.get("has_booking") and (audit or lead.get("lead_capture_gap")):
-            add("no_appointment_booking", "No visible appointment booking flow was found in the audit.", "booking", 72)
-        if audit.get("forms_too_basic"):
-            add("basic_contact_form_only", "The contact form appears basic and likely needs manual follow-up.", "form", 78)
+        audit_done = self.audit_completed(lead, audit)
+        gap = normalize_text(usable_audit_gap(lead.get("lead_capture_gap")) or usable_audit_gap(audit.get("lead_capture_gap")))
+        # Weakness triggers describe what the audit saw on the website. A blocked or
+        # missing audit saw nothing, so these must not fire from placeholder text.
+        if audit_done:
+            if gap or audit.get("forms_too_basic") or audit.get("has_contact_form") and not audit.get("has_booking"):
+                add("weak_lead_capture_journey", "Lead capture appears manual or under-automated.", "contact", 85 if gap else 65)
+            if not audit.get("has_booking") and (audit or gap):
+                add("no_appointment_booking", "No visible appointment booking flow was found in the audit.", "booking", 72)
+            if audit.get("forms_too_basic"):
+                add("basic_contact_form_only", "The contact form appears basic and likely needs manual follow-up.", "form", 78)
         tooling = self.detect_tooling(lead, audit, html)
         if any(tool in tooling for tool in ["hubspot", "salesforce", "zoho", "typeform", "jotform"]):
             add("crm_form_tooling", "Public form/CRM tooling is visible in the inquiry journey.", "form", 72)
         if "live_chat" in tooling:
             add("chat_tooling_visible", "Live chat tooling is visible, so routing and qualification should be reviewed.", "chat", 66)
-        if (lead.get("whatsapp_url") or lead.get("whatsapp_link") or audit.get("has_whatsapp")) and not audit.get("has_automation_indicators"):
-            add("whatsapp_without_structured_qualification", "WhatsApp exists, but no structured qualification/routing flow is visible.", "whatsapp", 72)
-        contact_points = sum(bool(lead.get(key)) for key in ["public_email", "public_phone", "whatsapp_url", "contact_form_url", "contact_page_url"])
-        if contact_points >= 2 and not audit.get("has_automation_indicators"):
-            add("multiple_inquiry_points_no_visible_automation", "Multiple inquiry paths exist, but visible automation indicators are weak.", "contact", 70)
+        if audit_done:
+            if (lead.get("whatsapp_url") or lead.get("whatsapp_link") or audit.get("has_whatsapp")) and not audit.get("has_automation_indicators"):
+                add("whatsapp_without_structured_qualification", "WhatsApp exists, but no structured qualification/routing flow is visible.", "whatsapp", 72)
+            contact_points = sum(bool(lead.get(key)) for key in ["public_email", "public_phone", "whatsapp_url", "contact_form_url", "contact_page_url"])
+            if contact_points >= 2 and not audit.get("has_automation_indicators"):
+                add("multiple_inquiry_points_no_visible_automation", "Multiple inquiry paths exist, but visible automation indicators are weak.", "contact", 70)
         return self._dedupe_triggers(triggers)
+
+    def audit_completed(self, lead: Dict, audit: Dict | None) -> bool:
+        """True only when a website audit actually loaded and reviewed the site.
+
+        Audits passed without a load_status (legacy rows, direct service calls)
+        are trusted when they carry signals; blocked/error audits are not.
+        """
+        audit = audit or {}
+        status = str(audit.get("load_status") or "").strip().lower()
+        if status:
+            return status == "completed"
+        if audit:
+            return True
+        return str(lead.get("audit_status") or "").strip().lower() == "completed"
 
     def score_icp(self, lead: Dict, audit: Dict, triggers: List[TriggerRecord]) -> ICPFitResult:
         score = 0
@@ -242,6 +266,10 @@ class AccountIntelligenceService:
             add("offer_relevance", 5, "Observed gap maps to the speed-to-lead/automation offer.")
 
         final_score = max(0, min(100, score))
+        if not self.audit_completed(lead, audit) and final_score > 75:
+            final_score = 75
+            breakdown["audit_not_completed_cap"] = 75
+            reasons.append("Website audit did not complete, so the ICP score is capped at 75 until the site is reviewed.")
         grade = "A+" if final_score >= 90 else "A" if final_score >= 80 else "B" if final_score >= 65 else "C" if final_score >= 50 else "Reject"
         breakdown["final_score"] = final_score
         return ICPFitResult(icp_fit_score=final_score, icp_fit_grade=grade, score_breakdown=breakdown, reasons=reasons)
@@ -283,13 +311,23 @@ class AccountIntelligenceService:
         confidence = 85 if trigger_types else 55
         return OfferMatchResult(best_offer_match=offer, why_this_offer=why, expected_business_impact=impact, confidence_score=confidence)
 
+    def _category_phrase(self, lead: Dict) -> str:
+        category = str(lead.get("business_category") or lead.get("category") or "real estate business").strip()
+        if not any(word in category.lower() for word in ["business", "company", "agency", "developer", "broker", "consultant", "team", "firm", "agent"]):
+            category += " business"
+        return category
+
     def generate_brief(self, lead: Dict, audit: Dict, pitch: Dict, triggers: List[TriggerRecord], offer: OfferMatchResult) -> AccountBriefResult:
         name = self.company_name(lead)
-        category = lead.get("business_category") or lead.get("category") or "real estate company"
+        category = self._category_phrase(lead)
         city = lead.get("city") or lead.get("country") or "the selected market"
         strongest = self.strongest_trigger(triggers)
         contact = lead.get("best_contact_path") or lead.get("contact_path") or "No compliant public contact path found"
-        gap = lead.get("lead_capture_gap") or audit.get("lead_capture_gap") or "Lead-capture setup needs manual review."
+        gap = (
+            usable_audit_gap(lead.get("lead_capture_gap"))
+            or usable_audit_gap(audit.get("lead_capture_gap"))
+            or "Lead-capture setup needs manual review."
+        )
         pitch_angle = lead.get("pitch_angle") or pitch.get("suggested_pitch_angle") or offer.best_offer_match
         summary = f"{name} appears to be a {category} operating in {city}."
         what_they_sell = "Premium real estate projects, listings, or buyer inquiry paths based on website/category signals."
@@ -301,8 +339,9 @@ class AccountIntelligenceService:
         next_action = "Review and contact through the best public business contact path." if contact != "No compliant public contact path found" else "Do not contact until a valid public contact path is confirmed."
         brief = (
             f"{name} is a {category} in {city}. {what_they_sell} "
-            f"The strongest observed trigger is: {strongest}. Current lead-capture setup: {current_capture} "
-            f"Recommended angle: {pitch_angle}"
+            f"The strongest observed trigger is: {strongest.rstrip('.')}. "
+            f"Current lead-capture setup: {current_capture.rstrip('.')}. "
+            f"Recommended angle: {pitch_angle.rstrip('.')}."
         )
         return AccountBriefResult(
             account_brief=brief,
@@ -332,9 +371,12 @@ class AccountIntelligenceService:
     ) -> SalesStrategyResult:
         name = self.company_name(lead)
         trigger = brief.strongest_trigger
-        context = trigger if trigger != "No clear trigger found." else "your real estate inquiry flow"
+        if trigger and trigger != "No clear trigger found.":
+            observation = f"{trigger.rstrip('.')}, which is usually when fast inquiry response matters most."
+        else:
+            observation = f"I was looking at how {name} handles new property inquiries."
         first = (
-            f"Hi {name} team, I noticed {context}. I help real estate teams respond to new buyer inquiries quickly "
+            f"Hi {name} team. {observation} I help real estate teams respond to new buyer inquiries quickly "
             f"and route serious prospects into qualified appointments. Thought this may be useful if you are handling "
             f"project or property inquiries right now."
         )
@@ -530,7 +572,14 @@ class AccountIntelligenceService:
             flags.append("needs manual review")
         return flags
 
-    def tier_lead(self, lead: Dict, icp: ICPFitResult, triggers: List[TriggerRecord], flags: List[str]) -> str:
+    def tier_lead(
+        self,
+        lead: Dict,
+        icp: ICPFitResult,
+        triggers: List[TriggerRecord],
+        flags: List[str],
+        audit: Dict | None = None,
+    ) -> str:
         validation_status = str(lead.get("validation_status") or "").lower()
         status = str(lead.get("status") or lead.get("lead_status") or "").lower()
         effort_level = int(lead.get("effort_level_reached") or lead.get("research_effort_level_reached") or 0)
@@ -555,6 +604,8 @@ class AccountIntelligenceService:
             and lead.get("not_duplicate") in {True, 1, "1", "true"}
             and effort_ready
             and processing_complete
+            and self.audit_completed(lead, audit)
+            and self.tier1_contact_verified(lead)
         )
         hard_flags = set(flags) - {"needs manual review"}
         if base_tier_1 and not hard_flags:
@@ -571,14 +622,118 @@ class AccountIntelligenceService:
             return "Tier 3: Save for later"
         return "Reject: do not contact"
 
+    def tier1_contact_verified(self, lead: Dict) -> bool:
+        """Tier 1 means "contact immediately", so the contact path must be real.
+
+        Email paths require a deliverable verification result. Phone, WhatsApp,
+        and form paths found on the official site count as verified by source.
+        """
+        path = str(lead.get("best_contact_path") or lead.get("contact_path") or "").strip()
+        path_type = str(lead.get("best_contact_path_type") or lead.get("contact_path_type") or "").strip().lower()
+        if not path_type or path_type == "none":
+            path_type = self._infer_contact_path_type(path)
+        if path_type == "email":
+            email_status = str(lead.get("email_verification_status") or "").strip().lower()
+            return email_status == "deliverable"
+        return path_type in {"phone", "whatsapp", "contact_form", "inquiry_form", "crm_form"}
+
+    def _infer_contact_path_type(self, path: str) -> str:
+        lowered = path.lower()
+        if not lowered:
+            return ""
+        if "wa.me" in lowered or "whatsapp" in lowered:
+            return "whatsapp"
+        if "@" in lowered and not lowered.startswith("http"):
+            return "email"
+        if lowered.startswith("+") or re.sub(r"[\s().-]", "", lowered).isdigit():
+            return "phone"
+        if lowered.startswith("http"):
+            return "contact_form"
+        return ""
+
+    def build_why_good_lead(
+        self,
+        lead: Dict,
+        audit: Dict | None,
+        triggers: List[TriggerRecord],
+        icp: ICPFitResult,
+        tier: str,
+    ) -> str:
+        audit = audit or {}
+        name = self.company_name(lead)
+        category = self._category_phrase(lead)
+        location = ", ".join(str(lead.get(key) or "").strip() for key in ["city", "country"] if lead.get(key))
+        parts: List[str] = []
+        identity = f"{name} is a {category}"
+        if location:
+            identity += f" in {location}"
+        website_confidence = int(lead.get("official_website_confidence_score") or 0)
+        if website_confidence >= 80:
+            identity += " with a verified official website"
+        parts.append(identity + ".")
+        if triggers:
+            best = sorted(triggers, key=lambda item: item.confidence_score, reverse=True)[0]
+            parts.append(f"Why now: {best.trigger_summary.rstrip('.')}.")
+        parts.append(self._contact_path_sentence(lead))
+        # Prefer the audit's own gap list; the lead's stored copy may be an older
+        # pitch-formatted sentence that truncates badly.
+        gap = usable_audit_gap(audit.get("lead_capture_gap")) or usable_audit_gap(lead.get("lead_capture_gap"))
+        if gap and self.audit_completed(lead, audit):
+            first_gaps = ", ".join(segment.strip() for segment in gap.split(",")[:2]).rstrip(".")
+            parts.append(f"Opportunity: {first_gaps}.")
+        if not self.audit_completed(lead, audit):
+            parts.append("Caution: the website blocked or skipped the automated review, so open it manually before contacting.")
+        if tier.startswith("Reject"):
+            parts.append("Marked do-not-contact by the quality rules; treat the points above as research context only.")
+        return " ".join(part for part in parts if part)
+
+    def _contact_path_sentence(self, lead: Dict) -> str:
+        path = str(lead.get("best_contact_path") or lead.get("contact_path") or "").strip()
+        path_type = str(lead.get("best_contact_path_type") or lead.get("contact_path_type") or "").strip().lower()
+        if not path or path_type in {"", "none"}:
+            return "No public contact path was confirmed yet, so this lead is research-only for now."
+        if path_type == "email":
+            email_status = str(lead.get("email_verification_status") or "").strip().lower()
+            if email_status == "deliverable":
+                return f"Best contact: {path} (email verified deliverable)."
+            if email_status == "risky_catchall":
+                return f"Best contact: {path} (email accepted, but the domain accepts any address, so treat as risky)."
+            if email_status in {"undeliverable", "invalid_syntax", "no_mx"}:
+                return f"Contact caution: the listed email {path} failed verification; use another path."
+            return f"Best contact: {path} (email found on an official page; deliverability not confirmed yet)."
+        labels = {
+            "phone": "public business phone",
+            "whatsapp": "official WhatsApp",
+            "contact_form": "official contact form",
+            "inquiry_form": "project inquiry form",
+            "crm_form": "CRM-routed lead form",
+            "social_page": "official social page",
+        }
+        label = labels.get(path_type, path_type or "public contact path")
+        if len(path) > 80:
+            # Pre-filled WhatsApp/CRM links can be hundreds of characters; show
+            # only the host here. The full URL stays on the lead record.
+            from urllib.parse import urlparse
+
+            host = urlparse(path).netloc or path[:60]
+            return f"Best contact: {label} on {host} (full link saved on the lead record)."
+        return f"Best contact: {path} ({label} found on the official website)."
+
     def strongest_trigger(self, triggers: List[TriggerRecord]) -> str:
         if not triggers:
             return "No clear trigger found."
         best = sorted(triggers, key=lambda item: item.confidence_score, reverse=True)[0]
-        return f"{best.trigger_type}: {best.trigger_summary}"
+        return best.trigger_summary
 
     def company_name(self, lead: Dict) -> str:
-        return str(lead.get("clean_company_name") or lead.get("company_name") or lead.get("business_name") or "The company")
+        name = str(lead.get("clean_company_name") or lead.get("company_name") or lead.get("business_name") or "The company")
+        # Long title-style names ("Joel Goodrich, Top Luxury Real Estate Agent in
+        # San Francisco") read badly in greetings; keep the part before the comma.
+        if len(name) > 40 and "," in name:
+            short = name.split(",")[0].strip()
+            if len(short) >= 3:
+                name = short
+        return name
 
     def contact_quality(self, lead: Dict) -> str:
         return str(lead.get("best_contact_path_quality") or lead.get("contact_path_quality") or "")

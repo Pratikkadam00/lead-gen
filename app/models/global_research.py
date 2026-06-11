@@ -59,6 +59,7 @@ class OfficialWebsiteVerification(BaseModel):
     aggregator_only: bool = False
     rejected: bool = False
     rejection_reason: Optional[str] = None
+    manual_review_recommended: bool = False
     reasons: List[str] = Field(default_factory=list)
     html: str = ""
 

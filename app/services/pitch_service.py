@@ -3,14 +3,15 @@ from __future__ import annotations
 from typing import Dict
 
 from app.models.audit import PitchAngleResult
+from app.services.lead_validation_service import usable_audit_gap
 
 
 class PitchAngleService:
     def generate(self, lead: Dict, audit: Dict | None = None, score: Dict | None = None) -> PitchAngleResult:
         audit = audit or {}
-        business_name = lead.get("business_name") or "your team"
+        business_name = lead.get("clean_company_name") or lead.get("business_name") or "your team"
         category = (lead.get("category") or "real estate business").lower()
-        gap = audit.get("lead_capture_gap") or "the lead response and booking flow is not clearly visible"
+        gap = usable_audit_gap(audit.get("lead_capture_gap")) or "the lead response and booking flow is not clearly visible"
         contact_path = (
             lead.get("best_contact_path")
             or lead.get("contact_path")

@@ -97,6 +97,8 @@ class OfficialWebsiteVerificationAgent:
             except Exception as exc:
                 if candidate.provider == "verified_seed_fallback":
                     return self._synthetic_verified_seed(candidate, target, str(exc))
+                if self._blocked_fetch_error(str(exc)):
+                    return self._manual_review_block(public_url, candidate, target, str(exc))
                 return self._reject(public_url, f"Website fetch failed: {exc}")
 
         result = self._score(public_url, candidate, target, html)
@@ -373,6 +375,45 @@ class OfficialWebsiteVerificationAgent:
         if len(clean) >= 3 and len(clean) <= 100:
             return clean
         return business_name_from_url(url)
+
+    def _blocked_fetch_error(self, error: str) -> bool:
+        lowered = (error or "").lower()
+        return any(token in lowered for token in ["http 401", "http 403", "http 429", "captcha", "blocked"])
+
+    def _manual_review_block(
+        self, url: str, candidate: CandidateURL, target: ResearchTarget, error: str
+    ) -> OfficialWebsiteVerification:
+        """Bot-blocked sites are often established companies behind a firewall.
+
+        They are routed to manual review instead of the reject pile so a real
+        prospect is not thrown away because of an HTTP 403.
+        """
+        reason = (
+            f"Website blocked automated access ({error}). Established companies often block bots, "
+            "so review this website manually instead of treating it as a bad lead."
+        )
+        log_activity(
+            self.guard.conn,
+            "official_site_manual_review",
+            reason,
+            source="global_lead_hunter",
+            metadata={"url": url},
+        )
+        company_name = candidate.title or business_name_from_url(url)
+        return OfficialWebsiteVerification(
+            url=url,
+            official_website=f"{urlparse(url).scheme}://{urlparse(url).netloc}" if urlparse(url).netloc else url,
+            company_name=company_name,
+            clean_company_name=clean_company_name(company_name, url),
+            raw_company_title=candidate.title,
+            company_name_confidence_score=60 if candidate.title else 40,
+            company_name_needs_manual_review=True,
+            title=candidate.title,
+            rejected=True,
+            rejection_reason=reason,
+            manual_review_recommended=True,
+            reasons=[reason],
+        )
 
     def _reject(self, url: str, reason: str) -> OfficialWebsiteVerification:
         log_activity(

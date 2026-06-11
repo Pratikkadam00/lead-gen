@@ -81,6 +81,7 @@ class AccountIntelligenceAgent:
                 "do_not_contact_flags": result.do_not_contact_flags,
                 "account_brief": result.brief.account_brief,
                 "company_summary": result.brief.company_summary,
+                "why_good_lead": result.brief.why_good_lead,
                 "strongest_trigger": result.brief.strongest_trigger,
                 "best_offer_match": result.offer.best_offer_match,
                 "why_this_offer": result.offer.why_this_offer,

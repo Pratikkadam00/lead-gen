@@ -37,6 +37,34 @@ TITLE_KEYWORDS = [
 TITLE_RE = r"(?:" + "|".join(re.escape(title) for title in sorted(TITLE_KEYWORDS, key=len, reverse=True)) + r")"
 NAME_RE = r"(?-i:[A-Z][A-Za-z'.-]+(?:\s+[A-Z][A-Za-z'.-]+){1,3})"
 QUOTE_VERBS_RE = r"(?:said|announced|commented|stated|added|noted|explained|shared|remarked)"
+PLACE_NAME_TOKENS = {
+    # Location words that pair into fake person names ("Indian Creek",
+    # "Palm Beach"); real people are practically never surnamed these.
+    "creek",
+    "beach",
+    "island",
+    "islands",
+    "avenue",
+    "boulevard",
+    "street",
+    "road",
+    "harbor",
+    "harbour",
+    "heights",
+    "county",
+    "lake",
+    "river",
+    "gardens",
+    "towers",
+    "plaza",
+    "square",
+    "downtown",
+    "marina",
+    "lagoon",
+    "peninsula",
+    "district",
+}
+
 GENERIC_NAME_TOKENS = {
     "admin",
     "business",
@@ -246,6 +274,8 @@ def is_valid_decision_maker_name(name: str) -> bool:
     if len(tokens) < 2 or len(tokens) > 3:
         return False
     if any(token in GENERIC_NAME_TOKENS or token in VERB_NAME_TOKENS or token in INDUSTRY_NAME_TOKENS for token in tokens):
+        return False
+    if tokens[-1] in PLACE_NAME_TOKENS:
         return False
     if any(token.isupper() and 2 <= len(token) <= 4 for token in raw_tokens):
         return False

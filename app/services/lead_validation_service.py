@@ -22,6 +22,30 @@ from app.services.decision_maker_extractor import (
 )
 
 
+NON_EVIDENCE_GAP_PHRASES = (
+    "could not be audited",
+    "did not load reliably",
+    "without bypassing access controls",
+    "safety layer blocked",
+    "audit stopped",
+    "could not be fully reviewed",
+)
+
+
+def usable_audit_gap(value: Optional[str]) -> str:
+    """Return the audit gap text only when it describes a real observed gap.
+
+    Blocked/error audits write placeholder text like "Unable to evaluate lead
+    capture without bypassing access controls." Treating that as evidence
+    inflated triggers, ICP scores, and outreach copy, so it is filtered here.
+    """
+    text = str(value or "").strip()
+    lowered = text.lower()
+    if any(phrase in lowered for phrase in NON_EVIDENCE_GAP_PHRASES):
+        return ""
+    return text
+
+
 GENERIC_EMAIL_PREFIXES = {
     "info",
     "sales",
@@ -827,11 +851,32 @@ def clean_company_name(name: Optional[str], website: Optional[str] = None) -> st
     return _title_brand_part(raw)
 
 
+NON_BRAND_SUBDOMAINS = {
+    "www",
+    "web",
+    "support",
+    "blog",
+    "shop",
+    "mail",
+    "app",
+    "apps",
+    "portal",
+    "m",
+    "en",
+    "info",
+    "my",
+    "go",
+    "home",
+}
+
+
 def _domain_brand(website: Optional[str]) -> str:
     domain = normalize_domain(website)
     if not domain:
         return ""
     parts = domain.split(".")
+    while len(parts) > 2 and parts[0] in NON_BRAND_SUBDOMAINS:
+        parts = parts[1:]
     if len(parts) >= 3 and parts[-2] in {"co", "com", "net", "org"}:
         brand = parts[-3]
     else:
@@ -853,6 +898,10 @@ DOMAIN_BRAND_SUFFIXES = (
     "homes",
     "group",
     "brokerage",
+    "brokers",
+    "broker",
+    "realtors",
+    "realtor",
     "consultants",
     "consultant",
 )
@@ -907,6 +956,126 @@ BRAND_WORD_HINTS = (
     "brokerage",
     "agency",
     "luxury",
+    # Common english/geo/real-estate tokens so concatenated domains such as
+    # "thenewyorkcitybroker" can be split into "The New York City Broker".
+    "the",
+    "new",
+    "york",
+    "city",
+    "broker",
+    "brokers",
+    "realtor",
+    "realtors",
+    "agent",
+    "agents",
+    "home",
+    "house",
+    "houses",
+    "housing",
+    "villa",
+    "villas",
+    "apartment",
+    "apartments",
+    "condo",
+    "condos",
+    "residence",
+    "residences",
+    "residential",
+    "living",
+    "capital",
+    "invest",
+    "investment",
+    "investments",
+    "premier",
+    "premium",
+    "prime",
+    "elite",
+    "first",
+    "best",
+    "top",
+    "one",
+    "team",
+    "global",
+    "international",
+    "coastal",
+    "urban",
+    "metro",
+    "bay",
+    "lake",
+    "hill",
+    "hills",
+    "park",
+    "view",
+    "views",
+    "land",
+    "lands",
+    "key",
+    "keys",
+    "gold",
+    "golden",
+    "royal",
+    "crown",
+    "star",
+    "blue",
+    "green",
+    "white",
+    "silver",
+    "sun",
+    "sea",
+    "ocean",
+    "beach",
+    "palm",
+    "springs",
+    "valley",
+    "ridge",
+    "point",
+    "place",
+    "square",
+    "plaza",
+    "tower",
+    "towers",
+    "dubai",
+    "london",
+    "miami",
+    "texas",
+    "florida",
+    "california",
+    "chicago",
+    "boston",
+    "austin",
+    "denver",
+    "seattle",
+    "sydney",
+    "melbourne",
+    "toronto",
+    "vancouver",
+    "mumbai",
+    "delhi",
+    "bangalore",
+    "pune",
+    "your",
+    "our",
+    "all",
+    "pro",
+    "smart",
+    "modern",
+    "signature",
+    "select",
+    "exclusive",
+    "trust",
+    "north",
+    "south",
+    "east",
+    "west",
+    "central",
+    "dallas",
+    "houston",
+    "phoenix",
+    "atlanta",
+    "builders",
+    "builder",
+    "build",
+    "construction",
 )
 
 
@@ -980,11 +1149,20 @@ def is_generic_company_name(name: Optional[str], target_terms: Iterable[str] = (
         return True
     if clean.startswith("@") or re.fullmatch(r"@?[A-Za-z0-9_]+", clean or "") and "_" in clean:
         return True
+    if "[[" in clean or "]]" in clean or "{{" in clean or "}}" in clean:
+        # Template artifacts like "[[Organization]]" scraped from schema markup.
+        return True
     lowered = normalize_text(clean)
     blocked_exact = {
         "",
         "home",
         "homepage",
+        "homes",
+        "support",
+        "organization",
+        "company",
+        "index",
+        "welcome",
         "contact",
         "contact us",
         "about",

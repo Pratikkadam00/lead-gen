@@ -12,6 +12,7 @@ from app.core.rate_limiter import RateLimiter
 from app.core.security_guard import SecurityGuard
 from app.models.lead import LeadCreate
 from app.models.source import SourceCandidate
+from app.services.email_verification_service import record_contact_email_verification
 
 
 class LeadCollectionAgent:
@@ -62,6 +63,12 @@ class LeadCollectionAgent:
                 notes=self.guard.redact_risky_text(candidate.notes),
             )
             lead_id, is_duplicate = insert_or_update_lead(self.guard.conn, lead)
+            if candidate.public_email:
+                record_contact_email_verification(
+                    self.guard.conn,
+                    lead_id,
+                    {"public_email": candidate.public_email, "email_source_url": candidate.source_url},
+                )
             log_activity(
                 self.guard.conn,
                 "lead_collected",

@@ -60,6 +60,7 @@ class AccountBriefResult(BaseModel):
     recommended_pitch_angle: str
     confidence_level: str
     next_action: str
+    why_good_lead: str = ""
 
 
 class AccountIntelligenceResult(BaseModel):
