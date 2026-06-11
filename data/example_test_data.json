@@ -1,0 +1,21 @@
+[
+  {
+    "business_name": "Aurum Heights Developers",
+    "category": "Luxury real estate developer",
+    "website": "https://example.com",
+    "city": "Mumbai",
+    "area": "Worli",
+    "source_url": "manual_sample",
+    "notes": "Fictional sample lead for local testing."
+  },
+  {
+    "business_name": "PrimeNest Signature Realty",
+    "category": "Premium brokerage",
+    "website": "https://example.org",
+    "city": "Gurugram",
+    "area": "Golf Course Road",
+    "source_url": "manual_sample",
+    "notes": "Fictional sample lead for local testing."
+  }
+]
+

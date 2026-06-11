@@ -1,0 +1,44 @@
+[
+  {
+    "name": "Aurum Heights Developments",
+    "type": "good_luxury_developer",
+    "url": "https://aurumheights.example",
+    "city": "Dubai"
+  },
+  {
+    "name": "PrimeEstate Signature Realty",
+    "type": "good_premium_brokerage",
+    "url": "https://primeestate.example",
+    "city": "Dubai"
+  },
+  {
+    "name": "Best Blogs Daily",
+    "type": "random_blog_reject",
+    "url": "https://blog.example/top-real-estate-websites",
+    "city": "Dubai"
+  },
+  {
+    "name": "Aurum Heights Developments",
+    "type": "duplicate_lead",
+    "url": "https://aurumheights.example",
+    "city": "Dubai"
+  },
+  {
+    "name": "Form Only Estates",
+    "type": "no_email_contact_form",
+    "url": "https://formonly.example",
+    "city": "Dubai"
+  },
+  {
+    "name": "London Build Co",
+    "type": "wrong_country",
+    "url": "https://londonbuild.example",
+    "city": "London"
+  },
+  {
+    "name": "WhatsApp Villas",
+    "type": "phone_whatsapp_only",
+    "url": "https://whatsappvillas.example",
+    "city": "Dubai"
+  }
+]

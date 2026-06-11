@@ -1,0 +1,5 @@
+business_name,category,website,city,area,public_phone,public_email,source_url,notes
+Aurum Heights Developers,Luxury real estate developer,https://example.com,Mumbai,Worli,+91 22 4000 1000,sales@aurumheights.example,manual_sample,"Fictional sample: premium project pages but no visible instant booking"
+PrimeNest Signature Realty,Premium brokerage,https://example.org,Gurugram,Golf Course Road,+91 124 400 2000,hello@primenest.example,manual_sample,"Fictional sample: luxury resale/listing focus"
+Skyline Launch Partners,New project launch company,https://example.net,Bengaluru,Whitefield,,info@skylinelaunch.example,manual_sample,"Fictional sample: new launch marketing workflow"
+
